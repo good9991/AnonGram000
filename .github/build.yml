@@ -1,0 +1,52 @@
+name: Build AnonGram
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK and NDK
+        run: |
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDK" --licenses > /dev/null || true
+          "$SDK" "platforms;android-36" "ndk;27.2.12479018"
+
+      - name: Insert api_id and api_hash
+        env:
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+        run: |
+          F=TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
+          test -n "$API_ID" && test -n "$API_HASH"
+          sed -i -E "s/(APP_ID = )[0-9]+;/\1$API_ID;/" "$F"
+          sed -i -E "s/(APP_HASH = )\"[^\"]*\";/\1\"$API_HASH\";/" "$F"
+          grep -q "APP_ID = $API_ID;" "$F"
+          grep -q "APP_HASH = \"$API_HASH\";" "$F"
+
+      - name: Apply AnonGram changes
+        run: python3 .github/anon.py
+
+      - name: Build APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :TMessagesProj_App:assembleAfatDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AnonGram-apk
+          path: TMessagesProj_App/build/outputs/apk/**/*.apk
